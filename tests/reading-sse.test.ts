@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { deepseekRequestBody, readServerApiKey } from "@/lib/server/deepseek";
+import { gatewayChatBody } from "@/lib/server/deepseek";
 import { beginInflight, endInflight, resetGuards } from "@/lib/server/guard";
 import { HttpError } from "@/lib/server/errors";
 import { validateReading } from "@/lib/server/reading-validate";
@@ -22,31 +22,14 @@ function walk(dir: string): string[] {
 }
 
 describe("解读校验与流", () => {
-  it("文字解读使用现有千问 Key，缺失时不回退到其他平台 Key", () => {
-    try {
-      vi.stubEnv("MAAS_IMAGE_API_KEY", " shared-test-key ");
-      vi.stubEnv("DEEPSEEK_API_KEY", "old-test-key");
-      expect(readServerApiKey()).toBe("shared-test-key");
-      vi.stubEnv("MAAS_IMAGE_API_KEY", "");
-      expect(readServerApiKey()).toBeNull();
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
   it("生产代码不调用固定月日星座函数", () => {
     const hits = walk("lib").concat(walk("app"), walk("components")).filter((file) => /getXingZuo|getXingzuo/.test(readFileSync(file, "utf8")));
     expect(hits).toEqual([]);
   });
 
-  it("请求体使用千问 DeepSeek 最高思考档位", () => {
-    const body = deepseekRequestBody([{ role: "user", content: "{}" }]);
-    expect(body.model).toBe("deepseek-v4.1-flash");
-    expect(body.enable_thinking).toBe(true);
-    expect(body.reasoning_effort).toBe("max");
-    expect(body.response_format).toEqual({ type: "json_object" });
-    expect(body.max_tokens).toBe(131072);
-    expect(body.stream).toBe(true);
-    expect(body).not.toHaveProperty("temperature");
+  it("网关请求体带用户 id、用途与最高思考档位", () => {
+    const messages = [{ role: "user" as const, content: "{}" }];
+    expect(gatewayChatBody(42, messages)).toEqual({ userId: 42, purpose: "text", messages, responseFormat: "json", maxTokens: 131072, stream: true, extra: { enable_thinking: true, reasoning_effort: "max" } });
   });
 
   it("同一片段里的思考和正文都保留，截断不能成功", () => {

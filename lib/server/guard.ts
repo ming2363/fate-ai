@@ -26,7 +26,8 @@ export function clientAddress(request: Request): string {
 export function assertSameOrigin(request: Request): void {
   const origin = request.headers.get("origin");
   if (!origin) return;
-  const host = request.headers.get("host");
+  // 经百宝箱同域代理时 Host 是上游地址，优先取代理透传的原始主机
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
   let parsed: URL;
   try {
     parsed = new URL(origin);

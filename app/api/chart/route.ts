@@ -30,7 +30,7 @@ export async function POST(request: Request): Promise<Response> {
   const started = Date.now();
   try {
     assertSameOrigin(request);
-    const session = requireSession(request);
+    const session = await requireSession(request);
     consumeRateLimit(`chart:${session}`);
     const { historyId: _historyId, ...input } = chartRequestSchema.parse(await readJson(request));
     const facts = buildChart(input, Temporal.Now.instant());

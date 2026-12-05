@@ -15,7 +15,7 @@ const schema = z.object({ event: z.enum(["page_view", "card_save"]), historyId: 
 export async function POST(request: Request): Promise<Response> {
   try {
     assertSameOrigin(request);
-    const session = { id: requireSession(request) };
+    const session = { id: await requireSession(request) };
     const { event, historyId, visitor } = schema.parse(await readJson(request));
     if (historyId) await snapshot(historyId, session.id);
     consumeRateLimit(`activity:${clientAddress(request)}`, Date.now(), 60);

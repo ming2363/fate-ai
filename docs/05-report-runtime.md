@@ -6,7 +6,7 @@
 
 1. 先备份当前应用数据库及运行配置，核对已有备份定时任务和可恢复样本。不要重复建立邮件/备份定时任务。
 2. 已有数据库按序执行 `db/migrations/003-report-tasks.sql`，只执行一次；新库使用 `db/schema.sql`。先检查 002 的 token 字段已存在。003 只增加字段与索引，旧记录保留。迁移不在应用启动时偷偷执行。
-3. Web 与 worker 使用同一 MySQL 配置及稳定的 `REPORT_SESSION_SECRET`（至少 32 字符随机密钥）。密钥放服务环境，不提交 Git。
+3. Web 与 worker 使用同一 MySQL 配置，以及百宝箱签发的 `TOOLBOX_APP_SECRET`（放在服务环境，不提交 Git）；用户会话由百宝箱 Cookie 提供，报告按百宝箱用户 id 归属。
 4. 用户确认 `DAILY_MODEL_BUDGET_CNY`；核对供应商账户的单张图片价格，设置 `IMAGE_PRICE_CNY`、`IMAGE_PRICE_VERSION`（最多 16 字符）。预算/价格缺失时 worker 拒绝启动，不默认无限费用。测试中的价格仅为假数据，不是生产报价。
 5. 安装依赖、执行 `pnpm test`、`pnpm typecheck`、`pnpm build`。Web 仍使用现有启动方式。独立 worker 使用 `pnpm worker`，需要 Node **24.7+**，命令启用 TypeScript 转换。部署源码、prompts、data 与依赖，不能只复制 `.next`。
 6. `ops/fate-worker.service` 为模板；核实实际部署目录、Node 路径及服务用户后再安装，不能盲目覆盖已有服务。`.data/mbti` 只允许应用用户读写，可用 `MBTI_CACHE_DIR` 指向稳定的私有数据目录。不要放 public。

@@ -1,12 +1,17 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, afterEach, expect, it, vi } from "vitest";
 import { Temporal } from "@js-temporal/polyfill";
-import { initializeSession, requireSession } from "@/lib/server/report-session";
+import { requireSession } from "@/lib/server/report-session";
+import { sessionIdForUser } from "@/lib/server/toolbox";
+import { startFakeToolbox } from "./helpers/fake-toolbox";
 import { buildChart } from "@/lib/server/chart";
 import { blankReading } from "@/lib/shared/blank-reading";
 import { initialTasks, mergeReading, scopeYear } from "@/lib/shared/report";
 import { budgetDay, textReservation } from "@/lib/server/call-ledger";
 import { tryCopyText } from "@/lib/shared/copy-report";
 afterEach(() => vi.unstubAllEnvs());
+let stopToolbox: () => Promise<void>;
+beforeAll(async () => { stopToolbox = await startFakeToolbox(); });
+afterAll(async () => { await stopToolbox(); });
 it("copy falls back when HTTP clipboard is absent or permission is denied", async () => {
   expect(await tryCopyText("报告")).toBe(false);
   expect(await tryCopyText("报告", { writeText: async () => { throw new Error("denied"); } })).toBe(false);
@@ -14,19 +19,12 @@ it("copy falls back when HTTP clipboard is absent or permission is denied", asyn
   expect(await tryCopyText("报告", { writeText })).toBe(true);
   expect(writeText).toHaveBeenCalledWith("报告");
 });
-it("signed anonymous session rejects forged/old/expired cookies and scopes its path", () => {
-  vi.stubEnv("REPORT_SESSION_SECRET", "local-unit-secret-".repeat(3));
-  vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/fate");
+it("session comes from the toolbox cookie and rejects invalid or legacy cookies", async () => {
   const request = new Request("https://example.com/fate/api/session");
-  const session = initializeSession(request);
-  expect(session.cookie).toContain("HttpOnly; SameSite=Lax; Path=/fate; Max-Age=604800; Secure");
-  const cookie = session.cookie!.split(";")[0]!;
-  expect(requireSession(new Request(request, { headers: { cookie } }))).toBe(session.id);
-  expect(() => requireSession(new Request(request, { headers: { cookie: cookie.replace(session.id, "b".repeat(32)) } }))).toThrow();
-  expect(() => requireSession(new Request(request, { headers: { cookie: "fate_sid=" + session.id } }))).toThrow();
-  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 8 * 86400_000);
-  expect(() => requireSession(new Request(request, { headers: { cookie } }))).toThrow();
-  vi.restoreAllMocks();
+  expect(await requireSession(new Request(request, { headers: { cookie: "tb_session=good" } }))).toBe(sessionIdForUser(42));
+  await expect(requireSession(new Request(request, { headers: { cookie: "tb_session=bad" } }))).rejects.toMatchObject({ status: 401 });
+  await expect(requireSession(new Request(request, { headers: { cookie: "fate_sid=" + "a".repeat(32) } }))).rejects.toMatchObject({ status: 401 });
+  await expect(requireSession(request)).rejects.toMatchObject({ status: 401 });
 });
 it("only current year queues initially; independent merges never discard other modules", () => {
   const chart = buildChart({ calendar: "lunar", birthDate: { year: 1999, month: 11, day: 15, isLeapMonth: false }, birthTime: { precision: "shichen", value: null, shichen: "si" }, genderForCalculation: "male", birthPlace: { cityId: null, timeZone: "Asia/Shanghai", offsetChoice: null } }, Temporal.Instant.from("2026-09-27T00:00:00Z"));

@@ -4,7 +4,8 @@ import { z } from "zod";
 import { MBTI_TYPES, type MbtiProfile, type MbtiType } from "@/lib/shared/mbti";
 import { CONTENT_BYTE_LIMIT } from "@/lib/shared/versions";
 
-import { deepseekRequestBody, DEEPSEEK_URL, type ChatMessage } from "@/lib/server/deepseek";
+import { gatewayChatBody, GATEWAY_CHAT_PATH, type ChatMessage } from "@/lib/server/deepseek";
+import { toolboxHeaders, toolboxUrl } from "@/lib/server/toolbox";
 import { buildReadingContext, buildTaskContext } from "@/lib/server/reading-context";
 import { validateReading, validateTaskReading } from "@/lib/server/reading-validate";
 import { readUpstreamSse } from "@/lib/server/upstream";
@@ -43,7 +44,7 @@ type AttemptFailure = {
 
 export async function oneAttempt(args: {
   messages: readonly ChatMessage[];
-  apiKey: string;
+  userId: number;
   signal: AbortSignal;
   emit: (event: ReadingEmit) => void;
   fetchImpl: typeof fetch;
@@ -55,13 +56,10 @@ export async function oneAttempt(args: {
   args.emit({ event: "status", phase: "waiting" });
   let response: Response;
   try {
-    response = await args.fetchImpl(DEEPSEEK_URL, {
+    response = await args.fetchImpl(toolboxUrl(GATEWAY_CHAT_PATH), {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${args.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(deepseekRequestBody(args.messages)),
+      headers: toolboxHeaders(),
+      body: JSON.stringify(gatewayChatBody(args.userId, args.messages)),
       redirect: "error",
       signal: args.signal,
     });
@@ -71,6 +69,7 @@ export async function oneAttempt(args: {
     throw error;
   }
   if (!response.ok) {
+    if (response.status === 429) return { ok: false, failure: { retryable: false, code: "QUOTA_EXCEEDED", message: "今日 AI 额度已用完", errors: [] } };
     const retryable = response.status === 429 || response.status >= 500;
     const code = response.status === 401 || response.status === 403 ? "UPSTREAM_AUTH" : "UPSTREAM_HTTP";
     return { ok: false, failure: { retryable: retryable && code !== "UPSTREAM_AUTH", code, message: "模型服务暂时不可用", errors: [] } };
@@ -119,7 +118,7 @@ export async function oneAttempt(args: {
 
 export async function runMbtiProfile(args: {
   type: MbtiType;
-  apiKey: string;
+  userId: number;
   signal: AbortSignal;
   fetchImpl?: typeof fetch;
   onUsage?: (usage: UsageNote) => void;
@@ -130,7 +129,7 @@ export async function runMbtiProfile(args: {
   try {
     const result = await oneAttempt({
       messages: [{ role: "system", content: MBTI_PROMPT }, { role: "user", content: JSON.stringify({ type: args.type }) }],
-      apiKey: args.apiKey,
+      userId: args.userId,
       signal: AbortSignal.any([args.signal, timeout.signal]),
       fetchImpl: args.fetchImpl ?? fetch,
       onUsage: (usage) => args.onUsage?.(usage),
@@ -152,7 +151,7 @@ export async function runReading(args: {
   focus: Focus;
   question: string;
   mbtiProfile?: MbtiProfile | null;
-  apiKey: string;
+  userId: number;
   signal: AbortSignal;
   deadlineMs: number;
   emit: (event: ReadingEmit) => void;
@@ -182,7 +181,7 @@ export async function runReading(args: {
       ];
       const result = await oneAttempt({
         messages: attemptMessages,
-        apiKey: args.apiKey,
+        userId: args.userId,
         signal,
         emit: args.emit,
         fetchImpl,
@@ -258,7 +257,7 @@ export async function runParallelReading(args: {
   focus: Focus;
   question: string;
   mbtiProfile?: MbtiProfile | null;
-  apiKey: string;
+  userId: number;
   signal: AbortSignal;
   deadlineMs: number;
   tasks?: readonly ReadingTaskId[];
@@ -283,7 +282,7 @@ export async function runParallelReading(args: {
     ];
     if (previous) messages.push({ role: "user", content: `${TASK_REPAIR_PROMPT}\n${JSON.stringify({ errors: previous.errors, oldOutput: previous.content?.slice(0, 8000) ?? null })}` });
     const result = await oneAttempt({
-      messages, apiKey: args.apiKey, signal, fetchImpl,
+      messages, userId: args.userId, signal, fetchImpl,
       onUsage: (usage) => args.onUsage?.(usage, taskId, attempt),
       emit: (event) => {
         if (event.event === "status") args.emit({ event: "module_status", taskId, attempt, phase: event.phase });

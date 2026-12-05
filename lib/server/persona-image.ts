@@ -4,8 +4,9 @@ import { PERSONA_BY_GAN, type DayMaster } from "@/lib/shared/persona";
 import { signById, type SignId } from "@/lib/shared/signs";
 import { zodiacProfile } from "@/lib/shared/zodiac-reading";
 import { HttpError } from "@/lib/server/errors";
+import { GATEWAY_IMAGE_PATH } from "@/lib/server/deepseek";
+import { toolboxHeaders, toolboxUrl } from "@/lib/server/toolbox";
 
-const IMAGE_URL = "https://maas.qianwenaiapi.com/api/v1/services/aigc/multimodal-generation/generation";
 export const PERSONA_IMAGE_MODEL = "qwen-image-3.0-pro";
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
@@ -66,17 +67,18 @@ export function personaImagePrompt(dayMaster: DayMaster, gender: "male" | "femal
   ].filter(Boolean).join("\n");
 }
 
-export async function generatePersonaImage(dayMaster: DayMaster, gender: "male" | "female", signId: SignId | null, apiKey: string, signal: AbortSignal, fetchImpl: typeof fetch = fetch, options?: { onGenerated?: () => Promise<void>; singleAttempt?: boolean }): Promise<string> {
-  const response = await imageFetch(IMAGE_URL, {
+export async function generatePersonaImage(dayMaster: DayMaster, gender: "male" | "female", signId: SignId | null, userId: number, signal: AbortSignal, fetchImpl: typeof fetch = fetch, options?: { onGenerated?: () => Promise<void>; singleAttempt?: boolean }): Promise<string> {
+  const response = await imageFetch(toolboxUrl(GATEWAY_IMAGE_PATH), {
     method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: PERSONA_IMAGE_MODEL, input: { messages: [{ role: "user", content: [{ text: personaImagePrompt(dayMaster, gender, signId) }] }] }, parameters: { size: "1024*1536", n: 1, watermark: false } }),
+    headers: toolboxHeaders(),
+    body: JSON.stringify({ userId, body: { input: { messages: [{ role: "user", content: [{ text: personaImagePrompt(dayMaster, gender, signId) }] }] }, parameters: { size: "1024*1536", n: 1, watermark: false } } }),
     signal,
     cache: "no-store",
   }, "generate", fetchImpl, !options?.singleAttempt);
   if (!response.ok) throw new HttpError(response.status === 429 ? 503 : 502, response.status === 429 ? "IMAGE_BUSY" : "IMAGE_MODEL_FAILED", response.status === 429 ? "绘画服务正忙，请稍后重试。" : "绘画服务暂时没有完成，请稍后重试。", true);
-  const payload = await response.json() as { output?: { choices?: { message?: { content?: { image?: string }[] } }[] } };
-  const imageUrl = payload.output?.choices?.[0]?.message?.content?.find((item) => item.image)?.image;
+  // 标准 /images/generations 返回 data[0].url；兼容百炼原生格式 output.choices[0].message.content[].image
+  const payload = await response.json() as { data?: { url?: string }[]; output?: { choices?: { message?: { content?: { image?: string }[] } }[] } };
+  const imageUrl = payload.data?.[0]?.url ?? payload.output?.choices?.[0]?.message?.content?.find((item) => item.image)?.image;
   if (!imageUrl) throw new Error("IMAGE_MISSING");
   await options?.onGenerated?.();
   const url = new URL(imageUrl);

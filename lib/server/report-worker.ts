@@ -8,7 +8,8 @@ import { activeTask, mergeReading, scopeYear, type Followup } from "../shared/re
 import { oneAttempt, mbtiProfileSchema } from "./reading-run";
 import { buildTaskContext } from "./reading-context";
 import { validateTaskReading } from "./reading-validate";
-import { DEEPSEEK_MODEL, deepseekRequestBody, readServerApiKey, type ChatMessage } from "./deepseek";
+import { DEEPSEEK_MODEL, gatewayChatBody, type ChatMessage } from "./deepseek";
+import { userIdFromSession } from "./toolbox";
 import { FORTUNE_PROMPT, IDENTITY_PROMPT, MBTI_PROMPT } from "../../prompts/system-prompt";
 import { generatePersonaImage } from "./persona-image";
 import { concurrency, finishCall, startCall } from "./call-ledger";
@@ -50,12 +51,10 @@ export async function claimReportTask(): Promise<Claimed | null> {
   });
 }
 async function textCall(job: Claimed, messages: ChatMessage[], signal: AbortSignal): Promise<unknown> {
-  const key = readServerApiKey();
-  if (!key) fail("MODEL_CONFIG", "解读服务尚未配置。", 503);
-  const ticket = await startCall(job.row.id, job.key, job.version, "text", Buffer.byteLength(JSON.stringify(deepseekRequestBody(messages))));
+  const ticket = await startCall(job.row.id, job.key, job.version, "text", Buffer.byteLength(JSON.stringify(gatewayChatBody(0, messages))));
   let accounted = false;
   try {
-    const result = await oneAttempt({ messages, apiKey: key, signal, fetchImpl: fetch, emit: () => {}, onUsage: async (usage) => { await finishCall(ticket, usage); accounted = true; } });
+    const result = await oneAttempt({ messages, userId: userIdFromSession(job.row.session_id), signal, fetchImpl: fetch, emit: () => {}, onUsage: async (usage) => { await finishCall(ticket, usage); accounted = true; } });
     if (!result.ok) fail(result.failure.code, result.failure.message, 502);
     try { return JSON.parse(result.content) as unknown; } catch { fail("INVALID_JSON", "解读格式未通过检查，可单独重试。", 502); }
   } finally { if (!accounted) await finishCall(ticket); }
@@ -96,12 +95,11 @@ export async function executeReportTask(job: Claimed, abort: AbortController): P
   try {
     const { input_json: input, chart_json: chart } = job.row;
     if (job.key === "portrait") {
-      const key = readServerApiKey();
-      if (!key || !chart.bazi.dayMaster.value || !(chart.bazi.dayMaster.value in PERSONA_BY_GAN)) fail("IMAGE_CONFIG", "绘画服务尚未就绪。", 503);
+      if (!chart.bazi.dayMaster.value || !(chart.bazi.dayMaster.value in PERSONA_BY_GAN)) fail("IMAGE_CONFIG", "绘画服务尚未就绪。", 503);
       const ticket = await startCall(job.row.id, job.key, job.version, "image", 0);
       let generated = false;
       try {
-        image = await generatePersonaImage(chart.bazi.dayMaster.value as DayMaster, input.genderForCalculation, chart.zodiac.status === "determined" && !chart.zodiac.nearBoundary ? (chart.zodiac.sign?.id as SignId | undefined) ?? null : null, key, signal, fetch, { singleAttempt: true, onGenerated: async () => { generated = true; await finishCall(ticket, undefined, true); } });
+        image = await generatePersonaImage(chart.bazi.dayMaster.value as DayMaster, input.genderForCalculation, chart.zodiac.status === "determined" && !chart.zodiac.nearBoundary ? (chart.zodiac.sign?.id as SignId | undefined) ?? null : null, userIdFromSession(job.row.session_id), signal, fetch, { singleAttempt: true, onGenerated: async () => { generated = true; await finishCall(ticket, undefined, true); } });
       } finally { if (!generated) await finishCall(ticket); }
     } else if (job.key === "mbti") part = { mbtiProfile: await profile(job, signal) };
     else if (job.key.startsWith("followup_")) {
@@ -143,7 +141,7 @@ export async function executeReportTask(job: Claimed, abort: AbortController): P
   });
 }
 export async function runWorker(): Promise<void> {
-  if (!process.env.REPORT_SESSION_SECRET || process.env.REPORT_SESSION_SECRET.length < 32 || !(Number(process.env.DAILY_MODEL_BUDGET_CNY) > 0) || !(Number(process.env.IMAGE_PRICE_CNY) > 0) || !process.env.IMAGE_PRICE_VERSION) throw new Error("Worker requires REPORT_SESSION_SECRET, DAILY_MODEL_BUDGET_CNY, IMAGE_PRICE_CNY and IMAGE_PRICE_VERSION");
+  if (!(Number(process.env.DAILY_MODEL_BUDGET_CNY) > 0) || !(Number(process.env.IMAGE_PRICE_CNY) > 0) || !process.env.IMAGE_PRICE_VERSION) throw new Error("Worker requires DAILY_MODEL_BUDGET_CNY, IMAGE_PRICE_CNY and IMAGE_PRICE_VERSION");
   const lock = await database().getConnection();
   const [rows] = await lock.query<RowDataPacket[]>("SELECT GET_LOCK('fate-report-worker',0) AS held");
   if (rows[0]?.held !== 1) { lock.release(); throw new Error("Worker already running"); }

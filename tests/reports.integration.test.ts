@@ -8,7 +8,8 @@ import { database } from "@/lib/server/db";
 import { createReport, feedback, lockedReport, mutateReport, snapshot, transaction, writeReport } from "@/lib/server/reports";
 import { claimReportTask, executeReportTask } from "@/lib/server/report-worker";
 import { finishCall, startCall } from "@/lib/server/call-ledger";
-import { initializeSession } from "@/lib/server/report-session";
+import { sessionIdForUser } from "@/lib/server/toolbox";
+import { startFakeToolbox } from "./helpers/fake-toolbox";
 import { GET as imageRoute } from "@/app/api/reports/[id]/image/route";
 import { GET as metricsRoute } from "@/app/api/admin/metrics/route";
 import { GET as statsRoute } from "@/app/api/admin/stats/route";
@@ -16,19 +17,21 @@ import { GET as logsRoute } from "@/app/api/admin/logs/route";
 import { requestVisitor } from "@/lib/server/visitor";
 import type { ReportInput } from "@/lib/shared/report";
 const enabled = process.env.RUN_REPORT_DB_TESTS === "1";
-const session = randomUUID().replaceAll("-", "");
+const session = sessionIdForUser(42);
 let cacheDir: string | undefined;
+let stopToolbox: () => Promise<void>;
 const input: ReportInput = { requestId: randomUUID(), calendar: "lunar", birthDate: { year: 1999, month: 11, day: 15, isLeapMonth: false }, birthTime: { precision: "shichen", value: null, shichen: "si" }, genderForCalculation: "male", birthPlace: { cityId: null, timeZone: "Asia/Shanghai", offsetChoice: null }, focus: "general", question: "", mbti: null, nickname: "测试", cardNickname: false };
 beforeAll(async () => {
   if (!enabled) return;
   cacheDir = mkdtempSync(join(tmpdir(), "fate-mbti-test-"));
   // Hardcoded local sandbox, never .env.local or a production database.
-  for (const [key, value] of Object.entries({ MYSQL_HOST: "127.0.0.1", MYSQL_PORT: "33379", MYSQL_DATABASE: "fate_integration_test", MYSQL_USER: "root", MYSQL_PASSWORD: "local-test-only", REPORT_SESSION_SECRET: "local-test-session-secret-".repeat(2), DAILY_MODEL_BUDGET_CNY: "50", IMAGE_PRICE_CNY: "0.25", IMAGE_PRICE_VERSION: "test-only", MAAS_IMAGE_API_KEY: "test-not-a-real-key", ADMIN_API_TOKEN: "local-test-admin-token-".repeat(2), MBTI_CACHE_DIR: ".data/test-mbti" })) vi.stubEnv(key, value);
+  for (const [key, value] of Object.entries({ MYSQL_HOST: "127.0.0.1", MYSQL_PORT: "33379", MYSQL_DATABASE: "fate_integration_test", MYSQL_USER: "root", MYSQL_PASSWORD: "local-test-only", DAILY_MODEL_BUDGET_CNY: "50", IMAGE_PRICE_CNY: "0.25", IMAGE_PRICE_VERSION: "test-only", ADMIN_API_TOKEN: "local-test-admin-token-".repeat(2), MBTI_CACHE_DIR: ".data/test-mbti" })) vi.stubEnv(key, value);
+  stopToolbox = await startFakeToolbox();
   await database().query("UPDATE fate_reading_history SET next_run_at=NULL").catch(() => {});
   for (const sql of readFileSync("db/schema.sql", "utf8").split(";").filter((part) => part.trim())) await database().query(sql);
   vi.stubEnv("MBTI_CACHE_DIR", cacheDir);
 });
-afterAll(async () => { if (enabled) await database().end(); if (cacheDir) rmSync(cacheDir, { recursive: true }); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+afterAll(async () => { if (enabled) await database().end(); if (stopToolbox) await stopToolbox(); if (cacheDir) rmSync(cacheDir, { recursive: true }); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 it.skipIf(!enabled)("real MySQL: idempotency, ownership, independent completion, billing, portrait versions, followups, metrics", async () => {
   const visitor = requestVisitor(new Request("http://localhost", { headers: { "user-agent": "Mozilla/5.0 (Linux; Android 14; TestPhone) Mobile MicroMessenger/8.0" } }), { screenWidth: 390 });
   const id = await createReport(input, session, "127.0.0.9", visitor);
@@ -72,7 +75,7 @@ it.skipIf(!enabled)("real MySQL: idempotency, ownership, independent completion,
   await finishCall(imageCall, undefined, true);
   const [imageCost] = await database().query<RowDataPacket[]>("SELECT estimated_cost_cny FROM fate_operation_log WHERE call_id=?", [imageCall.id]);
   expect(Number(imageCost[0]?.estimated_cost_cny)).toBe(0.25);
-  const cookie = initializeSession(new Request("http://localhost")).cookie!.split(";")[0]!;
+  const cookie = "tb_session=good";
   expect((await imageRoute(new Request("http://localhost", { headers: { cookie } }), { params: Promise.resolve({ id }) })).status).toBe(404);
   await transaction(async (c) => { const row = await lockedReport(c, id); row.task_state.tasks.portrait!.status = "completed"; row.task_state.imageVersion = 1; row.task_state.replacements = 3; await writeReport(c, row); });
   await expect(mutateReport(id, session, { requestId: randomUUID(), action: "portrait" })).rejects.toThrow("最多更换三张");

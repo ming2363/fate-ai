@@ -5,6 +5,7 @@ import { runMbtiProfile, runParallelReading, type TaskReadingEmit } from "@/lib/
 import { buildTaskContext } from "@/lib/server/reading-context";
 import { validateTaskReading } from "@/lib/server/reading-validate";
 import type { Reading } from "@/lib/shared/chart-types";
+import { toolboxUrl } from "@/lib/server/toolbox";
 
 const facts = buildChart({ calendar: "lunar", birthDate: { year: 1999, month: 11, day: 15, isLeapMonth: false }, birthTime: { precision: "shichen", value: null, shichen: "si" }, genderForCalculation: "male", birthPlace: { cityId: null, timeZone: "Asia/Shanghai", offsetChoice: null } }, Temporal.Instant.from("2026-09-25T00:00:00Z"));
 const p = (length: number, ...basisRefs: string[]) => ({ text: "先理解依据，再观察现实中的选择与边界。".repeat(20).slice(0, length), basisRefs });
@@ -29,20 +30,25 @@ it("自填 MBTI 先生成侧写，再进入命盘解读；类型不符时拒收"
     communication: "倾向先倾听再表达；讨论分歧时可以先说自己的关注点，再问对方看重什么。",
     growth: "为重要目标设一个可检查的小节点，做完以后再根据实际反馈修正方向。",
   } as const;
-  const profile = await runMbtiProfile({ type: "INFP", apiKey: "test-key", signal: new AbortController().signal, fetchImpl: async () => sse(JSON.stringify(profileData)) });
+  const profile = await runMbtiProfile({ type: "INFP", userId: 42, signal: new AbortController().signal, fetchImpl: async () => sse(JSON.stringify(profileData)) });
   expect(profile).toEqual(profileData);
   expect(buildTaskContext(facts, "identity", "general", "", profile).user_input.mbtiProfile).toEqual(profileData);
   const withMbti = { ...identity, mbtiNote: { commonGround: "两种视角都提醒你先明确在意的事，再找一个可以落地的起点。", difference: "MBTI 是自己填写的偏好，命盘是传统文化的另一种说法，两者不必完全一致。", practice: "讨论合作时先说目标与边界，再留一小段时间听听对方的想法。" } };
   expect(validateTaskReading(withMbti, facts, "identity", true).ok).toBe(true);
   expect(validateTaskReading(identity, facts, "identity", true).ok).toBe(false);
-  const mismatch = await runMbtiProfile({ type: "ISTJ", apiKey: "test-key", signal: new AbortController().signal, fetchImpl: async () => sse(JSON.stringify(profileData)) });
+  const mismatch = await runMbtiProfile({ type: "ISTJ", userId: 42, signal: new AbortController().signal, fetchImpl: async () => sse(JSON.stringify(profileData)) });
   expect(mismatch).toBeNull();
 });
 function sse(content: string): Response {
   return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } });
 }
-function taskOf(init?: RequestInit): string {
-  return JSON.parse(String(init?.body)).messages[1].content.includes('"task":"generate_identity"') ? "identity" : "fortune";
+function taskOf(url: RequestInfo | URL, init?: RequestInit): string {
+  expect(url).toBe(toolboxUrl("/api/internal/ai/chat"));
+  expect(init?.headers).toMatchObject({ "x-app-code": "fate" });
+  const body = JSON.parse(String(init?.body));
+  expect(body.userId).toBe(42);
+  expect(body.extra).toEqual({ enable_thinking: true, reasoning_effort: "max" });
+  return body.messages[1].content.includes('"task":"generate_identity"') ? "identity" : "fortune";
 }
 
 it("双任务各自校验，先完成的模块立即交付，随后完整结束", async () => {
@@ -50,9 +56,9 @@ it("双任务各自校验，先完成的模块立即交付，随后完整结束"
   expect(validateTaskReading(fortune, facts, "fortune").ok).toBe(true);
   const events: TaskReadingEmit[] = [];
   let finishFortune!: (response: Response) => void;
-  const pending = runParallelReading({ facts, focus: "general", question: "", apiKey: "test-key", signal: new AbortController().signal, deadlineMs: Date.now() + 5000,
+  const pending = runParallelReading({ facts, focus: "general", question: "", userId: 42, signal: new AbortController().signal, deadlineMs: Date.now() + 5000,
     emit: (event) => events.push(event),
-    fetchImpl: async (_url, init) => taskOf(init) === "identity" ? sse(JSON.stringify(identity)) : new Promise((resolve) => { finishFortune = resolve; }),
+    fetchImpl: async (url, init) => taskOf(url, init) === "identity" ? sse(JSON.stringify(identity)) : new Promise((resolve) => { finishFortune = resolve; }),
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(events.some((event) => event.event === "module_result" && event.taskId === "identity")).toBe(true);
@@ -65,9 +71,9 @@ it("双任务各自校验，先完成的模块立即交付，随后完整结束"
 it("一块失败仍保留成功块，最多只修复一次", async () => {
   const events: TaskReadingEmit[] = [];
   let calls = 0;
-  const outcome = await runParallelReading({ facts, focus: "general", question: "", apiKey: "test-key", signal: new AbortController().signal, deadlineMs: Date.now() + 5000,
+  const outcome = await runParallelReading({ facts, focus: "general", question: "", userId: 42, signal: new AbortController().signal, deadlineMs: Date.now() + 5000,
     emit: (event) => events.push(event),
-    fetchImpl: async (_url, init) => { calls += 1; return sse(taskOf(init) === "identity" ? JSON.stringify(identity) : "not-json"); },
+    fetchImpl: async (url, init) => { calls += 1; return sse(taskOf(url, init) === "identity" ? JSON.stringify(identity) : "not-json"); },
   });
   expect(outcome).toBe("partial");
   expect(calls).toBe(3);
@@ -79,9 +85,9 @@ it("一块失败仍保留成功块，最多只修复一次", async () => {
 it("流年块先完成时也立即交付，取消会中断两个上游请求", async () => {
   const events: TaskReadingEmit[] = [];
   let finishIdentity!: (response: Response) => void;
-  const pending = runParallelReading({ facts, focus: "general", question: "", apiKey: "test-key", signal: new AbortController().signal, deadlineMs: Date.now() + 5000,
+  const pending = runParallelReading({ facts, focus: "general", question: "", userId: 42, signal: new AbortController().signal, deadlineMs: Date.now() + 5000,
     emit: (event) => events.push(event),
-    fetchImpl: async (_url, init) => taskOf(init) === "fortune" ? sse(JSON.stringify(fortune)) : new Promise((resolve) => { finishIdentity = resolve; }),
+    fetchImpl: async (url, init) => taskOf(url, init) === "fortune" ? sse(JSON.stringify(fortune)) : new Promise((resolve) => { finishIdentity = resolve; }),
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(events.some((event) => event.event === "module_result" && event.taskId === "fortune")).toBe(true);
@@ -90,9 +96,9 @@ it("流年块先完成时也立即交付，取消会中断两个上游请求", a
 
   const abort = new AbortController();
   let aborted = 0;
-  const cancelled = runParallelReading({ facts, focus: "general", question: "", apiKey: "test-key", signal: abort.signal, deadlineMs: Date.now() + 5000,
+  const cancelled = runParallelReading({ facts, focus: "general", question: "", userId: 42, signal: abort.signal, deadlineMs: Date.now() + 5000,
     emit: () => undefined,
-    fetchImpl: (_url, init) => new Promise((_resolve, reject) => { init?.signal?.addEventListener("abort", () => { aborted += 1; reject(new DOMException("aborted", "AbortError")); }); }),
+    fetchImpl: (url, init) => new Promise((_resolve, reject) => { init?.signal?.addEventListener("abort", () => { aborted += 1; reject(new DOMException("aborted", "AbortError")); }); }),
   });
   abort.abort();
   await expect(cancelled).resolves.toBe("cancelled");

@@ -16,7 +16,7 @@ pnpm build
 pnpm start
 ```
 
-密钥只放在项目根目录 `.env.local`，权限建议 `0600`。文字解读与生图统一读取 `MAAS_IMAGE_API_KEY`，不要使用 `NEXT_PUBLIC_` 前缀，也不要提交密钥。变量名见 `.env.example`。
+登录与模型调用都经百宝箱：`TOOLBOX_INTERNAL_URL` 指向百宝箱，`TOOLBOX_APP_SECRET` 为百宝箱后台为知命签发的应用凭证，只放在项目根目录 `.env.local`，权限建议 `0600`，不要提交。变量名见 `.env.example`。
 
 没有密钥时，`/api/chart` 仍可排盘；`/api/reading` 返回 `AI_NOT_CONFIGURED`，页面保留基础卡并提示“AI 解读尚未配置”。
 

@@ -5,9 +5,13 @@ import { collectVisitor } from "@/lib/shared/visitor";
 import { createRequestId } from "@/lib/shared/request-id";
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const STORAGE = "fate:last-report:v2";
+const toLogin = () => { location.href = `/login?redirect=${encodeURIComponent(location.pathname + location.search)}`; };
 let sessionReady: Promise<void> | null = null;
 export function initializeBrowserSession(): Promise<void> {
-  if (!sessionReady) sessionReady = fetch(`${BASE}/api/session`, { method: "POST" }).then(async (response) => { if (!response.ok) throw new Error((await response.json()).message ?? "会话初始化失败"); }).catch((e) => { sessionReady = null; throw e; });
+  if (!sessionReady) sessionReady = fetch(`${BASE}/api/session`, { method: "POST" }).then(async (response) => { if (response.status === 401) { toLogin(); return; } if (!response.ok) throw new Error((await response.json()).message ?? "会话初始化失败"); }).then(() => {
+    // 顺带调百宝箱的 touch，重新下发 90 天 Cookie（百宝箱在根路径，不加 basePath）
+    void fetch("/api/auth/touch", { method: "POST" }).catch(() => {});
+  }).catch((e) => { sessionReady = null; throw e; });
   return sessionReady;
 }
 function remember(id: string | null) { try { if (id) localStorage.setItem(STORAGE, id); else localStorage.removeItem(STORAGE); } catch { /* Storage may be disabled in private browsers. */ } }
@@ -15,7 +19,7 @@ export async function reportRequest(path: string, body?: unknown) {
   await initializeBrowserSession();
   const response = await fetch(`${BASE}${path}`, { cache: "no-store", ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
   const result = await response.json();
-  if (!response.ok) { if (response.status === 401) sessionReady = null; throw Object.assign(new Error(result.message ?? "暂时连接不上，请稍后再试。"), result, { status: response.status }); }
+  if (!response.ok) { if (response.status === 401) { sessionReady = null; toLogin(); } throw Object.assign(new Error(result.message ?? "暂时连接不上，请稍后再试。"), result, { status: response.status }); }
   return result;
 }
 export function useReport() {
