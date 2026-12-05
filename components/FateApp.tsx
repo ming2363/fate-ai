@@ -24,6 +24,9 @@ import type { FestivalTheme } from "@/lib/shared/festival";
 
 function taskLabel(key: string): string { return ({ identity: "人格与星座", fortune_current: "大运与当年流年", portrait: "国风人物画", mbti: "MBTI侧写" } as Record<string, string>)[key] ?? (key.startsWith("annual_") ? key.slice(7) + "年流年" : "报告追问"); }
 
+type HistoryItem = { id: string; status: string; title: string; created_at: string };
+function historyStatus(status: string): string { return status === "running" ? "生成中" : status === "generated" || status === "complete" ? "已完成" : status === "partial" ? "部分完成" : "未完成"; }
+
 type Phase = "idle" | "charting" | "waiting" | "thinking" | "answering" | "validating" | "done" | "failed" | "cancelled";
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
@@ -112,6 +115,8 @@ export function FateApp() {
   const [cardExporting, setCardExporting] = useState(false);
   const [followup, setFollowup] = useState("");
   const [festival, setFestival] = useState<FestivalTheme | null>(null);
+  const [history, setHistory] = useState<HistoryItem[] | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
   useEffect(() => { if (!message) return; const timer = setTimeout(() => setMessage(""), 6000); return () => clearTimeout(timer); }, [message]);
   const chart = report?.chart ?? null;
   const reading = report?.reading ?? null;
@@ -141,6 +146,13 @@ export function FateApp() {
     return () => { live = false; };
   }, []);
   function editBirth() { if (submittedForm) setForm(submittedForm); controller.reset(); setAnnualYear(null); setMessage(""); window.scrollTo(0, 0); }
+  async function openHistory() {
+    setHistoryBusy(true); setHistory([]);
+    try { const r = await reportRequest("/api/reports") as { items: HistoryItem[] }; setHistory(r.items); }
+    catch (e) { setHistory(null); setMessage((e as Error).message); }
+    finally { setHistoryBusy(false); }
+  }
+  function openHistoryItem(id: string) { controller.open(id); setAnnualYear(null); setHistory(null); window.scrollTo(0, 0); }
   async function submit() {
     setErrors({}); setMessage("");
     try {
@@ -222,6 +234,7 @@ export function FateApp() {
       <header className="site-top">
         <div className="brand"><Image src={`${BASE_PATH}/icon.svg`} alt="" width={44} height={44} unoptimized className="brand-mark" /><span>{SITE_NAME}<small>一纸自观 · 八字解读</small></span></div>
         <span className={`top-note${festival ? " top-note-festival" : ""}`}>{festival ? <FestivalLabel theme={festival} /> : "生辰入纸　见字如你"}</span>
+        <button type="button" className="outline-button" onClick={() => void openHistory()}>历史记录</button>
       </header>
       <p className="sr" aria-live="polite">{announcement}</p>
       {showForm ? (
@@ -404,6 +417,16 @@ export function FateApp() {
         <LoadingPortrait status="正在准备人物卡" loading />
       </div> : null}
       {copyPreview ? <ReportDialog title="手动复制解读" onClose={() => setCopyPreview(null)}><p>长按文字全选复制，或用电脑快捷键复制。</p><textarea aria-label="完整解读文字" readOnly value={copyPreview} onFocus={(event) => event.target.select()} rows={14} /></ReportDialog> : null}
+      {history !== null ? <ReportDialog title="历史记录" onClose={() => setHistory(null)}>
+        {historyBusy ? <p role="status">正在加载…</p> : history.length ? (
+          <ul className="history-list">{history.map((item) => (
+            <li key={item.id}><button type="button" onClick={() => openHistoryItem(item.id)}>
+              <strong>{item.title || "解读报告"}</strong>
+              <span>{new Date(item.created_at).toLocaleString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} · {historyStatus(item.status)}</span>
+            </button></li>
+          ))}</ul>
+        ) : <p>还没有历史记录</p>}
+      </ReportDialog> : null}
       {cardPreview ? <ReportDialog title="长按图片，保存到相册" onClose={() => setCardPreview(null)}><img className="export-preview" src={cardPreview} alt="已生成的中式MBTI人格卡，可长按保存" /></ReportDialog> : null}
     </main>
   );

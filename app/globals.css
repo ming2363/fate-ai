@@ -463,6 +463,12 @@ details summary { min-height: 42px; color: var(--green); font-size: 14px; }
 .dialog-body header { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
 .dialog-close { width: 44px; height: 44px; border: none; background: transparent; color: var(--green); font-size: 30px; }
 .dialog-body textarea { width: 100%; padding: 12px; font: 16px/1.8 var(--sans); }
+.history-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.history-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; padding: 12px 6px; background: transparent; border: 0; border-bottom: 1px solid var(--line); text-align: left; cursor: pointer; font-family: var(--sans); }
+.history-list li:first-child button { border-top: 1px solid var(--line); }
+.history-list button:hover { background: #ece5d6; }
+.history-list strong { font-size: 14px; color: var(--ink); font-weight: 600; }
+.history-list span { font-size: 12px; color: var(--muted); }
 .export-preview { display: block; width: 100%; height: auto; }
 .portrait-section { width: 100%; grid-column: 1 / -1; }
 /* Summary layouts keep occupied space close to the eventual visible content. */

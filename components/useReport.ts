@@ -96,5 +96,7 @@ export function useReport() {
     finally { mutationBusy.current.delete(key); }
   }
   function reset() { currentId.current = null; remember(null); setId(null); setReport(null); setError(""); pending.current = null; }
-  return { report, busy, restoring, error, start, mutate, reset, setError };
+  // 从历史记录打开一份旧报告：沿用现有轮询恢复逻辑
+  function open(id: string) { currentId.current = id; remember(id); setId(id); setReport(null); setRestoring(true); setError(""); pending.current = null; }
+  return { report, busy, restoring, error, start, mutate, reset, open, setError };
 }
