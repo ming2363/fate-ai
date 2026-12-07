@@ -1,0 +1,13 @@
+Use case: ads-marketing
+Create a finished Chinese social-media promotional poster for an existing website named 知命. Portrait 2:3 composition, premium Chinese editorial design, eye-catching at small phone feed size. Strong cinnabar-red background occupying upper third, warm ivory rice paper below, dark ink green accents and restrained antique gold. Huge sharply legible simplified Chinese headline, precise typography, generous margins, no clutter, no neon, no generic tech gradients.
+Main text at top in very large cream type, verbatim: "AI 算命"
+Secondary hook immediately below, verbatim: "你的中式人格，长什么样？"
+Small brand mark at upper corner, text "知命", elegant seal-like.
+Hero artwork center: two slightly overlapping exquisite portrait personality cards, integrated into one composition with delicate ink mountains, pine branches and cloud ribbons. One handsome young adult Chinese man about 20 in dark green Hanfu and one beautiful young adult Chinese woman about 20 in ivory Hanfu with vermilion accessories. Refined contemporary gongbi illustration, lively youthful faces, tasteful calm expressions. Do not make them middle-aged. The cards show clear labels "戊土男" and "辛金女" respectively, minimal readable card typography. Artwork is an evocative promotional illustration, not a literal website screenshot.
+Near lower third, a neat single line of product features, verbatim: "八字解读 · 大运流年 · 星座解析"
+Below that: "生成你的国风人格卡"
+Strong prominent bottom cinnabar CTA ribbon with cream text verbatim: "免登录 · 免注册"
+Then small readable direction: "输入生辰与城市，即可开始"
+Small but legible bottom URL exactly: "http://47.79.238.245/fate"
+Very small footer text: "传统文化趣味解读，仅供娱乐参考"
+Keep all text in safe margins and do not add other text. No fake QR codes, no accuracy guarantees, no free-of-charge claims, no platform logos. Professional polished finished promotional poster with clear hierarchy, particularly AI 算命 and 免登录 · 免注册.
