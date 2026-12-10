@@ -28,6 +28,9 @@ beforeAll(async () => {
   for (const [key, value] of Object.entries({ MYSQL_HOST: "127.0.0.1", MYSQL_PORT: "33379", MYSQL_DATABASE: "fate_integration_test", MYSQL_USER: "root", MYSQL_PASSWORD: "local-test-only", DAILY_MODEL_BUDGET_CNY: "50", IMAGE_PRICE_CNY: "0.25", IMAGE_PRICE_VERSION: "test-only", ADMIN_API_TOKEN: "local-test-admin-token-".repeat(2), MBTI_CACHE_DIR: ".data/test-mbti" })) vi.stubEnv(key, value);
   stopToolbox = await startFakeToolbox();
   await database().query("UPDATE fate_reading_history SET next_run_at=NULL").catch(() => {});
+  // 清掉上次运行残留：同 session+同内容的 running 报告会被幂等去重命中，污染本轮断言
+  await database().query("DELETE FROM fate_reading_history").catch(() => {});
+  await database().query("DELETE FROM fate_operation_log").catch(() => {});
   for (const sql of readFileSync("db/schema.sql", "utf8").split(";").filter((part) => part.trim())) await database().query(sql);
   vi.stubEnv("MBTI_CACHE_DIR", cacheDir);
 });
@@ -46,7 +49,9 @@ it.skipIf(!enabled)("real MySQL: idempotency, ownership, independent completion,
   expect(first?.key).toBe("identity");
   const p = (text: string, ref = "natal.day_master") => ({ text, basisRefs: [ref] });
   const payload = { schemaVersion: "reading-part.v1", personality: { status: "generated", summary: p("做事先稳住局面，也愿意为重要的事情持续投入。你看重责任与边界，遇到变化时先整理手头可用的资源，再决定下一步如何推进。"), strengths: [p("愿意把复杂任务分成具体步骤，再用稳定的节奏逐项完成。"), p("相处时重视承诺和分寸，也愿意把自己的观察清楚地说出来。")], blindSpots: [p("忙碌时容易把责任都揽在自己身上，记得提前明确分工和休息时间。")], relationshipAdvice: p("与伙伴交流时，先说清自己的期待和时间安排，再听听对方真正需要什么。共同商量可执行的边界，减少无声的猜测。"), cardSentence: p("山岳守衡，稳中自有天地。", "persona.title") }, zodiacNote: p("工作学习：面对新的任务或学习方向，先整理需要的信息，再选择一个能完成的小目标，让探索变成看得见的成果。\n人际关系：与伙伴聊到不同意见时，试着先问清对方的想法，坦率表达自己的边界，把沟通放到共同的问题上。\n日常生活：如果想尝试新的路线或活动，可以先留出明确的时间和预算，让新鲜感成为生活的小变化。", "zodiac.sign"), mbtiNote: null };
-  vi.stubGlobal("fetch", vi.fn(async () => new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: JSON.stringify(payload) }, finish_reason: "stop" }], usage: { prompt_tokens: 100, completion_tokens: 200, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 100 } }) + '\n\ndata: [DONE]\n\n', { headers: { "Content-Type": "text/event-stream" } })));
+  // 只 mock 上游 AI 流；登录校验仍走假百宝箱 HTTP 服务
+  const realFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => String(url).includes("/api/internal/auth/verify") ? realFetch(url as string, init) : new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: JSON.stringify(payload) }, finish_reason: "stop" }], usage: { prompt_tokens: 100, completion_tokens: 200, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 100 } }) + '\n\ndata: [DONE]\n\n', { headers: { "Content-Type": "text/event-stream" } })));
   await executeReportTask(first!, new AbortController());
   current = await snapshot(id, session);
   expect(current.tasks.identity?.status, current.tasks.identity?.error).toBe("completed");
